@@ -44,11 +44,21 @@ class PermissionService
     /**
      * آیا کاربر ادمین پلتفرم است؟
     */
+
+    
+    /**
+     * آیا کاربر ادمین پلتفرم است؟
+     *
+     * فقط نقشِ `admin` با scope=platform (نه نقش admin که از طریق عضویت یک مدرسه
+     * داده شده) به‌عنوان ادمین پلتفرم شناخته می‌شود. این از آن جلوگیری می‌کند که
+     * مدیرِ یک مدرسه با اعطای نقش `admin` در عضویتِ مدرسه‌اش، به کاربر دسترسی
+     * سراسری (platform-wide) بدهد.
+     */
     public function isPlatformAdmin(User $user): bool
     {
-        return $this->userHasRoleDirect($user, 'admin', null);
+        return $this->getActiveRolesForUser($user, null)
+            ->contains(fn (Role $role) => $role->code === 'admin' && $role->scope === 'platform');
     }
-
         /**
      * شناسه مدارس تحت مدیریت کاربر.
      * ادمین: null = همه | مدیر: لیست school_id | بقیه: []

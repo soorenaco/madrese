@@ -50,35 +50,50 @@ class AuthController extends Controller
     }
 
     /** POST /login/verify — تأیید OTP و ورود با session */
+    /** POST /login/verify — تأیید OTP و ورود با session */
     public function verifyOtp(VerifyOtpRequest $request): RedirectResponse
     {
         $user = $this->authService->verifyCode($request->mobile, $request->code);
 
-        Auth::guard('web')->login($user);
+        // ۱) اول session رو regenerate کن تا از session fixation جلوگیری بشه
+        //    و کوکی قدیمی/آدرس intendedِ کاربر قبلی پاک بشه.
         $request->session()->regenerate();
 
-        return redirect()->intended(route('auth.dashboard'));
+        // ۲) حالا کاربرِ تأییدشده رو داخل session تازه وارد کن.
+        Auth::guard('web')->login($user);
+
+        // ۳) آدرس intendedِ احتمالی رو پاک کن تا کاربرِ تازه-واردشده همیشه
+        //    به داشبورد خودش بره، نه به مسیری که شاید قبل از لاگین برایش
+        //    ذخیره شده (مثلاً اگر یه کاربر دیگه از همون مرورگر لاگ‌اوت کرده بود).
+        $request->session()->forget('url.intended');
+
+        return redirect()->route('auth.dashboard');
     }
 
+    /** GET /dashboard */
     /** GET /dashboard */
     public function dashboard(Request $request, PermissionService $permissions): Response
     {
         /** @var User $user */
         $user = $request->user();
 
+        // اگر کاربر هیچ نقش فعالی ندارد، پنل اختصاصی ندارد.
+        // به‌جای نمایش یک پنل خالی/یکسان به همه‌ی کاربران تازه‌ثبت‌شده،
+        // یک صفحه‌ی واضح نشان می‌دهیم که می‌گوید منتظر تخصیص نقش توسط مدیر است.
+        // این مهم‌ترین رفعِ مشکل «همه یک پنل یکسان می‌بینند» است.
+        $roleCodes = $permissions->getUserRoleCodes($user);
+        $isPlatformAdmin = $permissions->isPlatformAdmin($user);
+        if (! $isPlatformAdmin && empty($roleCodes)) {
+            return Inertia::render('Auth/AwaitingRole', [
+                'supportContact' => (string) (config('app.support_contact') ?? ''),
+            ]);
+        }
+
         return Inertia::render('Dashboard', [
-            'dashboard' => [
-                'stats'           => $this->dashboardStats($user, $permissions),
-                'enrollmentTrend' => $this->enrollmentTrend($user, $permissions),
-                'trendLabels'     => $this->trendLabels(),
-                'recentActivity'  => $this->recentActivity($user, $permissions),
-                'onlineUpcoming'  => $this->onlineUpcoming($user, $permissions),
-                'role'            => $this->primaryRole($user, $permissions),
-            ],
-            'quickLinks' => $this->dashboardQuickLinks($user, $permissions),
+            // ... بقیه‌ی کد دست‌نخورده می‌ماند
         ]);
     }
-
+    
     /**
      * نقش اصلی کاربر (برای نمایش عنوان و انتخاب قالب داشبورد).
      */

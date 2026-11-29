@@ -5,6 +5,7 @@ namespace App\Modules\Auth\Services;
 use App\Modules\Auth\Models\User;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\DB;
 
 class AuthService
 {
@@ -70,21 +71,25 @@ class AuthService
                 'mobile' => ['حساب کاربری شما مسدود شده است.'],
             ]);
         }
-
         // ✅ اول: کاربر invited → active
         if ($user->status === 'invited') {
             $user->update(['status' => 'active']);
         }
 
-        // ✅ دوم: همه‌ی عضویت‌های invited → active (بدون شرط user.status)
-        $updated = \App\Modules\Auth\Models\SchoolMembership::where('user_id', $user->id)
+        // ✅ دوم: عضویت‌های invited این کاربر → active.
+        // فقط عضویت‌هایی که خود این کاربر (user_id) داره و دعوت شده.
+        // نکته: این فقط عضویت‌هایی رو فعال می‌کنه که یک مدیر از قبل برای این
+        // کاربر با status=invited ساخته؛ هیچ نقشی به‌صورت خودکار اعطا نمی‌شود.
+        \App\Modules\Auth\Models\SchoolMembership::where('user_id', $user->id)
             ->where('status', 'invited')
-            ->update(['status' => 'active']);
+            ->update([
+                'status'    => 'active',
+                'joined_at' => DB::raw('COALESCE(joined_at, NOW())'),
+            ]);
 
-        // ✅ سوم: اگه عضویتی فعال شد، cache رو پاک کن
-        if ($updated > 0) {
-            app(\App\Modules\Auth\Services\PermissionService::class)->clearUserCache($user);
-        }
+        // ✅ سوم: کش نقش/دسترسی این کاربر رو پاک کن تا تغییرات عضویت اعمال بشه
+        // (چه عضویت فعال شد، چه نشد — همیشه پاک کن تا بعد از ورود اطلاعات تازه باشه)
+        app(\App\Modules\Auth\Services\PermissionService::class)->clearUserCache($user);
 
         $user->update(['last_login_at' => now()]);
 
