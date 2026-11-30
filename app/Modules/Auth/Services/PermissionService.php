@@ -73,7 +73,7 @@ class PermissionService
 
         return SchoolMembership::query()
             ->where('user_id', $user->id)
-            ->where('status', 'active')
+            ->whereIn('status', ['active', 'invited'])
             ->whereNull('ended_at')
             ->whereHas('roles', function ($q) {
                 $q->where('roles.code', 'school_manager');

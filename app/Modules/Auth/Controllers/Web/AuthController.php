@@ -50,26 +50,19 @@ class AuthController extends Controller
     }
 
     /** POST /login/verify — تأیید OTP و ورود با session */
-    /** POST /login/verify — تأیید OTP و ورود با session */
     public function verifyOtp(VerifyOtpRequest $request): RedirectResponse
     {
         $user = $this->authService->verifyCode($request->mobile, $request->code);
 
-        // ۱) اول session رو regenerate کن تا از session fixation جلوگیری بشه
-        //    و کوکی قدیمی/آدرس intendedِ کاربر قبلی پاک بشه.
+        // فعال‌سازی عضویت‌های invited در اولین ورود موفق
+        $this->activateInvitedMemberships($user);
+
         $request->session()->regenerate();
-
-        // ۲) حالا کاربرِ تأییدشده رو داخل session تازه وارد کن.
         Auth::guard('web')->login($user);
-
-        // ۳) آدرس intendedِ احتمالی رو پاک کن تا کاربرِ تازه-واردشده همیشه
-        //    به داشبورد خودش بره، نه به مسیری که شاید قبل از لاگین برایش
-        //    ذخیره شده (مثلاً اگر یه کاربر دیگه از همون مرورگر لاگ‌اوت کرده بود).
         $request->session()->forget('url.intended');
 
         return redirect()->route('auth.dashboard');
     }
-
     /** GET /dashboard */
     /** GET /dashboard */
     public function dashboard(Request $request, PermissionService $permissions): Response
@@ -564,4 +557,31 @@ class AuthController extends Controller
 
         return redirect()->route('auth.login');
     }
+
+    /**
+ * عضویت‌های invited کاربر را به active تبدیل می‌کند
+ * و کش دسترسی‌ها را پاک می‌کند. */
+    protected function activateInvitedMemberships(User $user): void
+    {
+        $updated = \App\Modules\Auth\Models\SchoolMembership::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'invited')
+            ->whereNull('ended_at')
+            ->update([
+                'status'    => 'active',
+                'joined_at' => now(),
+            ]);
+
+        if ($updated > 0) {
+            // اگر وضعیت خود کاربر هم invited بود، active می‌کنیم
+            if ($user->status === 'invited') {
+                $user->update(['status' => 'active']);
+            }
+
+            // پاک کردن کش نقش و دسترسی
+            app(\App\Modules\Auth\Services\PermissionService::class)
+                ->clearUserCache($user);
+        }
+    }
+
 }
