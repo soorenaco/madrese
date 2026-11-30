@@ -126,6 +126,7 @@ class UserManageController extends Controller
             ->first();
 
         if (! $membership) {
+            // عضویت جدید: طبق انتخاب مدیر.
             $membership = SchoolMembership::create([
                 'id'                 => (string) Str::uuid(),
                 'school_id'          => $data['school_id'],
@@ -136,11 +137,34 @@ class UserManageController extends Controller
                 'is_primary_manager' => $isFirstManager,
             ]);
         } else {
-            $membership->update([
-                'status'             => $data['status'],
-                'ended_at'           => $data['status'] === 'ended' ? now() : null,
-                'is_primary_manager' => $isFirstManager || $membership->is_primary_manager,
-            ]);
+            // ── رفع باگ: عضویت فعال را فعال نگه دار ──
+            // قبلاً این‌جا مستقیماً $data['status'] را روی عضویت می‌نوشت که اگر مدیر
+            // در فرم (پیش‌فرض) invited را انتخاب می‌کرد، عضویتِ فعال کاربر به invited
+            // تبدیل می‌شد و کاربر بعد از لاگین «نقشی ندارد» می‌دید.
+            $newStatus = $data['status'];
+            $updates = [];
+
+            if ($newStatus === 'ended') {
+                $updates['status']   = 'ended';
+                $updates['ended_at']  = now();
+            } elseif ($newStatus === 'suspended') {
+                $updates['status']  = 'suspended';
+                $updates['ended_at'] = null;
+            } else {
+                // 'active' یا 'invited'
+                // اگه عضویت از قبل active بود → active می‌ماند (حتی اگر مدیر invited گفت).
+                // اگه فعال نبود و مدیر active گفت → active می‌شود.
+                // اگه فعال نبود و مدیر invited گفت → invited می‌ماند.
+                $shouldBeActive = ($newStatus === 'active') || ($membership->status === 'active');
+                $updates['status']   = $shouldBeActive ? 'active' : 'invited';
+                $updates['ended_at'] = null;
+                $updates['joined_at'] = ($shouldBeActive && $membership->joined_at === null)
+                    ? now()
+                    : $membership->joined_at;
+            }
+            $updates['is_primary_manager'] = $isFirstManager || $membership->is_primary_manager;
+
+            $membership->update($updates);
         }
 
         MembershipRole::unguarded(function () use ($membership, $data) {
@@ -158,7 +182,6 @@ class UserManageController extends Controller
 
         return back()->with('success', $msg);
     }
-
     protected function assertCanTouchUser(Request $request, User $target): void
     {
         if ($this->permissions->isPlatformAdmin($request->user())) {
